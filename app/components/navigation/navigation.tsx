@@ -7,6 +7,7 @@ import styles from "./navigation.module.css";
 const LINKS = [
   { href: "/music-journal/calendar", label: "Calendar" },
   { href: "/music-journal/my-collection", label: "My collection" },
+  { href: "/about", label: "About" },
 ];
 
 export default function Navigation() {

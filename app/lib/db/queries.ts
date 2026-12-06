@@ -1,4 +1,5 @@
 import { Client, type QueryResultRow } from "pg";
+import { parseDbTimestamp } from "@/app/lib/utils/db-date";
 
 // One connection per query. Cloudflare Workers can't reuse a socket opened
 // during a different request, so a shared module-level Pool works for the
@@ -188,4 +189,65 @@ export async function getGenrePlayCounts(): Promise<Map<string, number>> {
     GROUP BY LOWER(TRIM(g))`
   );
   return new Map(rows.map((row) => [row.genre, row.plays]));
+}
+
+export interface JournalTotals {
+  plays: number;
+  artists: number;
+  tracks: number;
+  /** Sum of the logged tracks' lengths, in hours (approximate listening time) */
+  hours: number;
+  since: Date | null;
+  topArtist: { name: string; plays: number } | null;
+  topTrack: { name: string; artist: string; plays: number } | null;
+  /** Hour of day (0–23, America/Denver) with the most plays */
+  peakHour: number | null;
+}
+
+/** Whole-journal numbers for the About page. Read-only. */
+export async function getJournalTotals(): Promise<JournalTotals> {
+  const [totals, topArtist, topTrack, peak] = await Promise.all([
+    query<{ plays: number; artists: number; tracks: number; hours: number; since: string | null }>(
+      `SELECT COUNT(*)::int AS plays,
+        COUNT(DISTINCT LOWER(artist_name))::int AS artists,
+        COUNT(DISTINCT LOWER(track_name) || '|' || LOWER(artist_name))::int AS tracks,
+        ROUND(SUM(COALESCE(duration_ms, 0)) / 3600000.0)::int AS hours,
+        MIN(played_at)::text AS since
+      FROM recently_played`
+    ),
+    query<{ name: string; plays: number }>(
+      `SELECT artist_name AS name, COUNT(*)::int AS plays
+      FROM recently_played
+      GROUP BY artist_name
+      ORDER BY plays DESC
+      LIMIT 1`
+    ),
+    query<{ name: string; artist: string; plays: number }>(
+      `SELECT track_name AS name, artist_name AS artist, COUNT(*)::int AS plays
+      FROM recently_played
+      GROUP BY track_name, artist_name
+      ORDER BY plays DESC
+      LIMIT 1`
+    ),
+    // played_at is stored as UTC without a zone
+    query<{ hour: number }>(
+      `SELECT EXTRACT(HOUR FROM played_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Denver')::int AS hour
+      FROM recently_played
+      GROUP BY hour
+      ORDER BY COUNT(*) DESC
+      LIMIT 1`
+    ),
+  ]);
+
+  const row = totals.rows[0];
+  return {
+    plays: row?.plays ?? 0,
+    artists: row?.artists ?? 0,
+    tracks: row?.tracks ?? 0,
+    hours: row?.hours ?? 0,
+    since: parseDbTimestamp(row?.since),
+    topArtist: topArtist.rows[0] ?? null,
+    topTrack: topTrack.rows[0] ?? null,
+    peakHour: peak.rows[0]?.hour ?? null,
+  };
 }
