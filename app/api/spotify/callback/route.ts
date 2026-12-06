@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { saveRefreshTokenToBackend } from "@/app/lib/save-refresh-token";
+import { isJournalOwner } from "@/app/lib/spotify-owner";
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -16,6 +17,9 @@ export async function GET(request: NextRequest) {
       new URL("/auth-error?error=state_mismatch", request.url)
     );
   }
+
+  // The state is single-use
+  cookieStore.delete("spotify_auth_state");
 
   try {
     // Exchange code for tokens (standard flow with client_secret)
@@ -41,6 +45,15 @@ export async function GET(request: NextRequest) {
     if (!tokenResponse.ok || !tokenData.access_token) {
       return NextResponse.redirect(
         new URL("/auth-error?error=token_exchange_failed", request.url)
+      );
+    }
+
+    // Only the journal's owner may log in. Checked before any cookie is set
+    // or the token is sent to the backend (see spotify-owner.ts).
+    if (!(await isJournalOwner(tokenData.access_token))) {
+      console.error("Spotify login refused: not the journal owner's account");
+      return NextResponse.redirect(
+        new URL("/auth-error?error=not_owner", request.url)
       );
     }
 
