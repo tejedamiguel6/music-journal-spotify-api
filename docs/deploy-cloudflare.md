@@ -194,6 +194,10 @@ npx wrangler secret put SPOTIFY_REDIRECT_URI
 ```
 
 ```bash
+npx wrangler secret put SPOTIFY_OWNER_ID
+```
+
+```bash
 npx wrangler secret put DB_HOST
 ```
 
@@ -224,6 +228,7 @@ Where each value comes from:
 | `CONTENTFUL_SPACE_ID`, `CONTENTFUL_ACCESS_TOKEN`, `CONTENTFUL_ENVIRONMENT` | From `.env.local`. Use the read-only delivery token, not the management token. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | From `.env.local`. |
 | `SPOTIFY_REDIRECT_URI` | **Not** the local one. Use `https://music.mtejeda.co/api/spotify/callback/` (exactly what you added in step 3). |
+| `SPOTIFY_OWNER_ID` | Your Spotify user id: in Spotify open your profile, choose **Share → Copy link to profile**, and take the part after `/user/` (drop anything from `?` on). Only this account can log in. Without it, every login is refused. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | From `.env.local`. This is the live Neon database; the website only reads from it. |
 | `BACKEND_API_KEY` | From `.env` (the rotated key). Used only when saving your Spotify login to the Go backend. |
 
@@ -262,7 +267,7 @@ Open these and compare with what you see on `localhost:3000`:
 - [ ] `/music-journal/calendar`: album covers on the days you listened
 - [ ] `/music-journal/my-collection`, then click a genre
 - [ ] Click an artist: the stats (total plays, unique tracks) load
-- [ ] Log in with Spotify: you come back to the site, logged in
+- [ ] Log in with Spotify: you come back to the site, logged in. (If you land on "Only the journal's owner can log in here", the `SPOTIFY_OWNER_ID` secret doesn't match your account.)
 
 To watch live logs while you click around, run this in a second terminal (Ctrl-C stops it):
 
@@ -305,6 +310,7 @@ npx wrangler rollback
 | `Not deploying: found .env...` | You ran deploy from your normal folder. `cd ~/Developer/music-journal-deploy` instead. |
 | Build fails with `Cannot read properties of undefined (reading 'itemGenresCollection')` | A page is being pre-built from Contentful. Add the three Contentful `export` lines from the note in step 5, then build again. |
 | Spotify login says **INVALID_CLIENT: Invalid redirect URI** | Step 3 and the `SPOTIFY_REDIRECT_URI` secret don't match exactly (check `https`, the domain and the trailing `/`). |
+| Spotify login ends on **"Only the journal's owner can log in here"** | `SPOTIFY_OWNER_ID` is missing or isn't your Spotify user id (step 7). |
 | Page loads but "Last spin" / artist stats are empty | A `DB_*` secret is wrong or missing. Run `npx wrangler secret list`, and use `wrangler tail` to see the error. |
 | `Next.js version ... is not supported` | You're deploying an old commit. `git pull` to get the Next 16 upgrade. |
 | Error 1101 / "Worker threw exception" | Run `npx wrangler tail music-journal`, reload the page, and read the error. |
@@ -313,10 +319,45 @@ npx wrangler rollback
 
 ## Good to know
 
-- **Pages are live.** The homepage and My Collection load Contentful and the database on every visit, so Contentful edits and new plays show up without redeploying.
-- **The calendar, now-playing and last-spin data are live.** Those are fetched fresh, so they update without redeploying.
+- **Pages are live, with a short delay.** The homepage and My Collection load Contentful and the database while the site runs, so Contentful edits and new plays show up without redeploying. Each answer is reused for a short time (Contentful 1 minute, play counts 5 minutes, last spin 30 seconds) so that many visitors at once don't each open a database connection. See `app/lib/short-cache.ts`.
+- **The calendar and now-playing data are live.** Each visitor's browser asks the Go backend directly: every 10 seconds while a track plays, every 30 seconds otherwise, and not at all while the tab is in the background.
 - **Database connections:** Workers can't reuse a database connection between visitors, so `app/lib/db/queries.ts` opens a short connection per query. That's why it no longer uses a shared `Pool`; the old code hung on Cloudflare after the first request.
 - **Optional security upgrade:** the website only *reads* the database. Creating a read-only Postgres role in Neon for it (instead of the main user) would make it impossible for the website to change data, even if something went wrong.
+
+---
+
+## Keeping it free and protected
+
+What the code already does, and the few switches only you can set in a dashboard.
+
+**What can cost money, and what can't**
+
+| Service | What a visitor triggers | What happens at the limit |
+|---|---|---|
+| **Cloudflare Workers** | One Worker request per page (and per link the browser preloads). Static files (JS, CSS, fonts) don't count, and images load straight from Spotify and Contentful. | On the **Free** plan: 100,000 requests a day, then the site shows an error until midnight UTC. No bill. On the **Paid** plan there is no cap; you pay per request. Stay on Free unless you outgrow it. |
+| **Go backend (AWS)** | The now-playing poll and the calendar, straight from the browser. The backend allows 100 requests a minute per IP. | AWS bills for traffic and has no cap. This is the one to watch: set a budget alert (below). |
+| **Neon** | Database reads, at most once per cache period per Worker instance. | Depends on your Neon plan: Free pauses, paid plans bill for compute time. |
+| **Contentful** | Content reads, cached for a minute. | The plan's monthly API limit. |
+
+**Do these once, after the first deploy**
+
+1. **Confirm the Workers plan.** Cloudflare dashboard → **Workers & Pages** → **Plans**. If it says Free, Cloudflare cannot charge you for this site.
+2. **Add a rate limiting rule** (the Free plan includes one). Dashboard → your `mtejeda.co` zone → **Security** → **WAF** → **Rate limiting rules** → **Create rule**:
+   - *If incoming requests match:* Hostname equals `music.mtejeda.co`
+   - *With the same:* IP
+   - *When rate exceeds:* 200 requests per 10 seconds
+   - *Then:* Block
+   
+   **Why:** a blocked request never reaches the Worker, so it doesn't count toward the daily limit and can't reach the database. A person browsing stays far below this; a script hammering the site gets cut off.
+3. **Turn on Bot Fight Mode.** Same zone → **Security** → **Bots**. It challenges obvious bots before they reach the Worker.
+4. **Set an AWS budget alert.** AWS console → **Billing** → **Budgets** → create a monthly cost budget a little above your normal bill, with an email alert. AWS has no spending cap, so the alert is your early warning.
+
+**What the code does on its own**
+
+- `/api/contentful/*` only answers requests signed by your Contentful app, and refuses everything while `CONTENTFUL_APP_SIGNING_SECRET` isn't set.
+- Spotify login only works for your account (`SPOTIFY_OWNER_ID`). A stranger who tries is turned away before anything is saved.
+- Database and Contentful answers are reused for a short time, so traffic doesn't multiply into those services.
+- The website has no code that writes to the database; it only reads.
 
 ### Level up later: deploy on every merge (no laptop needed)
 

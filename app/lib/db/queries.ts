@@ -1,5 +1,15 @@
 import { Client, type QueryResultRow } from "pg";
 import { parseDbTimestamp } from "@/app/lib/utils/db-date";
+import { cached } from "@/app/lib/short-cache";
+
+// How long the public pages reuse a result before asking Neon again (see
+// short-cache.ts). The numbers only change as plays are logged, so a few
+// minutes of delay is invisible, and it stops page views from turning
+// one-for-one into database connections.
+const LAST_PLAYED_TTL = 30;
+const STATS_TTL = 5 * 60;
+/** The first recorded play is in the past: it doesn't change */
+const FIRST_PLAY_TTL = 60 * 60;
 
 // One connection per query. Cloudflare Workers can't reuse a socket opened
 // during a different request, so a shared module-level Pool works for the
@@ -65,7 +75,11 @@ export interface LastPlayedRow {
   played_at_ms: number;
 }
 
-export async function getLastPlayed(): Promise<LastPlayedRow | null> {
+export function getLastPlayed(): Promise<LastPlayedRow | null> {
+  return cached("last-played", LAST_PLAYED_TTL, loadLastPlayed);
+}
+
+async function loadLastPlayed(): Promise<LastPlayedRow | null> {
   // album_cover_url is often null in recently_played, so fall back to any
   // cover recorded for the same track (recently_played first, then
   // recently_liked, which reliably has covers).
@@ -159,36 +173,44 @@ export async function getArtistPlayCounts(
   artistNames: string[]
 ): Promise<Map<string, number>> {
   if (artistNames.length === 0) return new Map();
-  const { rows } = await query<{ name: string; plays: number }>(
-    `SELECT LOWER(artist_name) AS name, COUNT(*)::int AS plays
-    FROM recently_played
-    WHERE LOWER(artist_name) = ANY($1)
-    GROUP BY LOWER(artist_name)`,
-    [artistNames.map((name) => name.toLowerCase())]
-  );
-  return new Map(rows.map((row) => [row.name, row.plays]));
+  // Sorted so the same list in a different order shares one cache entry
+  const names = artistNames.map((name) => name.toLowerCase()).sort();
+  return cached(`artist-plays:${names.join("|")}`, STATS_TTL, async () => {
+    const { rows } = await query<{ name: string; plays: number }>(
+      `SELECT LOWER(artist_name) AS name, COUNT(*)::int AS plays
+      FROM recently_played
+      WHERE LOWER(artist_name) = ANY($1)
+      GROUP BY LOWER(artist_name)`,
+      [names]
+    );
+    return new Map(rows.map((row) => [row.name, row.plays]));
+  });
 }
 
 /** When listening history starts: the earliest recorded play, or null if none. */
-export async function getFirstRecordedPlay(): Promise<Date | null> {
-  const { rows } = await query<{ first_play: Date | null }>(
-    "SELECT MIN(played_at) AS first_play FROM recently_played"
-  );
-  return rows[0]?.first_play ?? null;
+export function getFirstRecordedPlay(): Promise<Date | null> {
+  return cached("first-recorded-play", FIRST_PLAY_TTL, async () => {
+    const { rows } = await query<{ first_play: Date | null }>(
+      "SELECT MIN(played_at) AS first_play FROM recently_played"
+    );
+    return rows[0]?.first_play ?? null;
+  });
 }
 
 /**
  * All-time recorded plays per genre. A play tagged "darkwave, post-punk"
  * counts once for each genre. Keys are lowercased, trimmed genre names.
  */
-export async function getGenrePlayCounts(): Promise<Map<string, number>> {
-  const { rows } = await query<{ genre: string; plays: number }>(
-    `SELECT LOWER(TRIM(g)) AS genre, COUNT(*)::int AS plays
-    FROM recently_played, UNNEST(STRING_TO_ARRAY(genre, ',')) AS g
-    WHERE genre IS NOT NULL AND genre <> ''
-    GROUP BY LOWER(TRIM(g))`
-  );
-  return new Map(rows.map((row) => [row.genre, row.plays]));
+export function getGenrePlayCounts(): Promise<Map<string, number>> {
+  return cached("genre-plays", STATS_TTL, async () => {
+    const { rows } = await query<{ genre: string; plays: number }>(
+      `SELECT LOWER(TRIM(g)) AS genre, COUNT(*)::int AS plays
+      FROM recently_played, UNNEST(STRING_TO_ARRAY(genre, ',')) AS g
+      WHERE genre IS NOT NULL AND genre <> ''
+      GROUP BY LOWER(TRIM(g))`
+    );
+    return new Map(rows.map((row) => [row.genre, row.plays]));
+  });
 }
 
 export interface JournalTotals {
@@ -205,7 +227,11 @@ export interface JournalTotals {
 }
 
 /** Whole-journal numbers for the About page. Read-only. */
-export async function getJournalTotals(): Promise<JournalTotals> {
+export function getJournalTotals(): Promise<JournalTotals> {
+  return cached("journal-totals", STATS_TTL, loadJournalTotals);
+}
+
+async function loadJournalTotals(): Promise<JournalTotals> {
   const [totals, topArtist, topTrack, peak] = await Promise.all([
     query<{ plays: number; artists: number; tracks: number; hours: number; since: string | null }>(
       `SELECT COUNT(*)::int AS plays,

@@ -1,4 +1,6 @@
+import { notFound } from "next/navigation";
 import { getTrackData } from "@/app/lib/spotify";
+import isSpotifyId from "@/app/lib/utils/is-spotify-id";
 
 type PageProps = {
   params: Promise<{
@@ -11,6 +13,11 @@ type PageProps = {
 
 export default async function Page({ searchParams }: PageProps) {
   const { id } = await searchParams;
+
+  // The id becomes part of a Spotify API path, so only a real id may pass
+  if (!isSpotifyId(id)) {
+    return notFound();
+  }
 
   const trackData = await getTrackData(id);
 

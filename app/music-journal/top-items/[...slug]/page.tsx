@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { fetchGraphQL } from "@/app/lib/contentful-api";
+import isSpotifyId from "@/app/lib/utils/is-spotify-id";
 import Image from "next/image";
 import RichText from "@/app/components/rich-text/rich-text";
 import AlbumImage from "@/app/components/album-image/album-image";
@@ -50,6 +51,12 @@ async function findTopArtist(id: string): Promise<ArtistJson | null> {
 
 export default async function Page({ searchParams }: PageProps) {
   const { id: itemId } = await searchParams;
+
+  // Checked before anything is fetched: a missing or junk id never costs a
+  // Contentful request
+  if (!isSpotifyId(itemId)) {
+    return notFound();
+  }
 
   const query = `
     query MUSIC_ITEM_PAGE($recentlyLikedId: String!) {
@@ -105,9 +112,6 @@ export default async function Page({ searchParams }: PageProps) {
     recentlyLikedId: itemId,
   });
 
-  if (!itemId) {
-    return notFound();
-  }
   const { pageMusicCollection } = contentfulData?.data;
   const entry = pageMusicCollection?.items[0];
 
