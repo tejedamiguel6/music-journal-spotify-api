@@ -1,11 +1,18 @@
 import { NextResponse } from "next/server";
 import { CORS_HEADERS } from "@/app/lib/cors";
+import { requireContentfulApp } from "@/app/lib/contentful-app-auth";
 import { getSpotifyAccessToken } from "@/app/lib/spotify-token-store";
 
+const SEARCH_TYPES = new Set(["artist", "album", "track"]);
+
 export async function GET(request: Request) {
+  const denied = requireContentfulApp(request);
+  if (denied) return denied;
+
   const url = new URL(request.url);
   const query = url.searchParams.get("query") || "";
-  const type = url.searchParams.get("type") || "artist";
+  const requestedType = url.searchParams.get("type") || "artist";
+  const type = SEARCH_TYPES.has(requestedType) ? requestedType : "artist";
 
   const accessToken = await getSpotifyAccessToken();
 

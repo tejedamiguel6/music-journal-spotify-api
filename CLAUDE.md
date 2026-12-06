@@ -33,6 +33,7 @@ This is a Next.js 16 application with App Router — a personal music journal th
 - Content types: `PageMusic`, `BlockTopArtists`, `BlockProfileData`, `ItemGenres`, `SimilarArtists`, `BlockMedia`
 - Rich text rendering with `@contentful/rich-text-react-renderer` in `app/components/rich-text/`
 - The routes under `app/api/contentful/` are consumed by an external Contentful App (CORS origin from `CONTENTFUL_APP_URL`); shared CORS headers live in `app/lib/cors.ts`. Do not rename these route paths — the Contentful App depends on them.
+- Every `app/api/contentful/*` route must start with `requireContentfulApp(request)` (`app/lib/contentful-app-auth.ts`). It verifies the Contentful signed-request headers against `CONTENTFUL_APP_SIGNING_SECRET`; without the secret it refuses everything except under `next dev`. Several routes call Spotify with the owner's stored token, so a route without the check would expose that account
 
 **Neon PostgreSQL Database:**
 - Direct SQL queries via `pg` in `app/lib/db/queries.ts` (SSL with `rejectUnauthorized: false`). Each query opens and closes its own `Client`; don't switch back to a module-level `Pool`, which hangs on Cloudflare Workers after the first request
@@ -47,6 +48,7 @@ CONTENTFUL_SPACE_ID
 CONTENTFUL_ENVIRONMENT
 CONTENTFUL_ACCESS_TOKEN
 CONTENTFUL_APP_URL          (CORS origin for the Contentful App; defaults to http://localhost:8000)
+CONTENTFUL_APP_SIGNING_SECRET (server-only, 64 chars; must match the app definition's signing secret. Required in production for /api/contentful/*)
 SPOTIFY_CLIENT_ID
 SPOTIFY_CLIENT_SECRET
 SPOTIFY_REDIRECT_URI

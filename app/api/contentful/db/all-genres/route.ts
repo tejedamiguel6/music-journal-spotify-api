@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { CORS_HEADERS } from "@/app/lib/cors";
+import { requireContentfulApp } from "@/app/lib/contentful-app-auth";
 import { BACKEND_API_URL } from "@/app/lib/backend-api";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = requireContentfulApp(request);
+  if (denied) return denied;
+
   try {
     // GET endpoints on the backend are public; no API key needed.
     const res = await fetch(`${BACKEND_API_URL}/recently-liked`);

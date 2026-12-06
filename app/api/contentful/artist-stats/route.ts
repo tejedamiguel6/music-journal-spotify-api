@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { CORS_HEADERS } from "@/app/lib/cors";
+import { requireContentfulApp } from "@/app/lib/contentful-app-auth";
 import { getArtistStats, getArtistTopTracks } from "@/app/lib/db/queries";
 
 // Listening stats for one artist, for the Contentful app's entry sidebar.
@@ -13,6 +14,9 @@ function json(body: unknown, status = 200) {
 }
 
 export async function GET(request: Request) {
+  const denied = requireContentfulApp(request);
+  if (denied) return denied;
+
   const name = new URL(request.url).searchParams.get("name")?.trim();
   if (!name) return json({ error: "Missing artist name" }, 400);
   if (name.length > 200) return json({ error: "Artist name too long" }, 400);

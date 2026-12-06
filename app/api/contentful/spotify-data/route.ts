@@ -1,6 +1,7 @@
 import NodeCache from "node-cache";
 import { NextRequest, NextResponse } from "next/server";
 import { CORS_HEADERS } from "@/app/lib/cors";
+import { requireContentfulApp } from "@/app/lib/contentful-app-auth";
 import { getSpotifyAccessToken } from "@/app/lib/spotify-token-store";
 
 const cache = new NodeCache({ stdTTL: 60 }); // 1-minute cache
@@ -13,6 +14,9 @@ function buildResponse(body: unknown, status: number, extra: Record<string, stri
 }
 
 export async function GET(request: NextRequest) {
+  const denied = requireContentfulApp(request);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const type = searchParams.get("type") ?? "recent-tracks";

@@ -229,7 +229,20 @@ Where each value comes from:
 
 **Don't add** `ANTHROPIC_API_KEY`, `CONTENTFUL_MANAGEMENT_TOKEN` or `CONTENTFUL_PREVIEW_ACCESS_TOKEN`. The site never uses them, and a secret you don't upload can't leak.
 
-**Optional:** `CONTENTFUL_APP_URL` matters only if you also host the separate Contentful App somewhere. Skip it for now.
+**Contentful app:** the `/api/contentful/*` routes only answer requests signed by the Contentful app. Without `CONTENTFUL_APP_SIGNING_SECRET` they refuse everything, which is safe. When you host the app:
+
+```bash
+npx wrangler secret put CONTENTFUL_APP_SIGNING_SECRET
+```
+
+```bash
+npx wrangler secret put CONTENTFUL_APP_URL
+```
+
+| Secret | Value |
+|---|---|
+| `CONTENTFUL_APP_SIGNING_SECRET` | The 64-character signing secret set on the app definition in Contentful (app definition, Security tab). |
+| `CONTENTFUL_APP_URL` | The origin the hosted app is served from (no path), so the browser lets it read the responses. |
 
 Check the list (it shows names only, never values):
 

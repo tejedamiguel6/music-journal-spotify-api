@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { CORS_HEADERS } from "@/app/lib/cors";
+import { requireContentfulApp } from "@/app/lib/contentful-app-auth";
 import { getSpotifyAccessToken } from "@/app/lib/spotify-token-store";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = requireContentfulApp(request);
+  if (denied) return denied;
+
   try {
     const accessToken = await getSpotifyAccessToken();
 
@@ -19,7 +23,24 @@ export async function GET() {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = await response.json();
-    return new NextResponse(JSON.stringify(data), {
+    if (!response.ok) {
+      return new NextResponse(JSON.stringify({ error: `Spotify API error: ${response.status}` }), {
+        status: response.status,
+        headers: CORS_HEADERS,
+      });
+    }
+
+    // Only public profile fields. This JSON is saved into a Contentful
+    // entry, so leave out private ones like email, country and plan.
+    const profile = {
+      id: data.id,
+      display_name: data.display_name,
+      uri: data.uri,
+      external_urls: data.external_urls,
+      images: data.images,
+      followers: data.followers,
+    };
+    return new NextResponse(JSON.stringify(profile), {
       status: 200,
       headers: CORS_HEADERS,
     });
